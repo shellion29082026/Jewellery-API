@@ -67,7 +67,7 @@ How Vercel differs from a normal server:
 - Timed work (order timers, refunds, messages) runs whenever someone uses an app, at most every 15 seconds, and once a day from `vercel.json`. If nobody has an app open, a late order waits until someone does. On the Pro plan change the schedule to `* * * * *` to run it every minute.
 - Uploads are kept in the database, up to 4 MB each. Move them to object storage before you have many photos.
 - Rate limits are counted per running copy.
-- Vercel picks its start file by name. Do not add `app.ts` or `index.ts` to this folder or to `src`.
+- Vercel starts the server from `src/app.ts`. Keep that name.
 
 ## Rules the server enforces
 
