@@ -6,7 +6,7 @@ const url = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@localhost:5432
 if (!new URL(url).pathname.endsWith('_test')) throw new Error('The test database name must end in _test, because it is wiped');
 process.env.DATABASE_URL = url; process.env.FILES_DIR = '/tmp/jewellery-test-files';
 
-const { pool, db } = await import('../src/db.ts'), { buildApp } = await import('../src/app.ts'), { migrate } = await import('../src/migrate.ts'), { seed } = await import('../seed/seed.ts');
+const { pool, db } = await import('../src/db.ts'), { buildApp } = await import('../src/build-app.ts'), { migrate } = await import('../src/migrate.ts'), { seed } = await import('../seed/seed.ts');
 const jobs = await import('../src/jobs.ts'), { outbox } = await import('../src/providers.ts'), { sign } = await import('../src/secure.ts'), { pricePiece, settle } = await import('../src/rules.ts');
 type J = any; // eslint-disable-line
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -202,6 +202,14 @@ test('try-on: consent first, daily limit, private photos, deletion', async () =>
   await call('PUT', '/me/photo-consent', t, { agree: false }); await jobs.tidy(); await call('GET', `/files/${photo}`, t, undefined, 404); await assert.rejects(readFile(`/tmp/jewellery-test-files/${photo.slice(0, 2)}/${photo}`));
 });
 
+test('uploads can live in the database, and timed work needs its secret', async () => {
+  await call('GET', '/jobs/run', undefined, undefined, 401);
+  const f = (await db.one("INSERT INTO files (owner_kind, owner_id, purpose, mime, bytes) VALUES ('vendor','V101','shop_photo','image/png',3) RETURNING id"))!;
+  await db.q('INSERT INTO file_data (id, data) VALUES ($1, $2)', [f.id, Buffer.from([1, 2, 3])]); await db.q('DELETE FROM files WHERE id = $1', [f.id]);
+  assert.equal((await db.one('SELECT count(*) AS n FROM file_data'))!.n, 0);
+  await jobs.runAll(); await jobs.runAll();
+});
+
 test('sign-in: wrong codes, lockout, roles and sign-out', async () => {
   await call('POST', '/auth/customer/code', undefined, { phone: '9899999999' }); const real = outbox.filter((m) => m.to === '9899999999').at(-1)!.text;
   for (let i = 0; i < 5; i++) await call('POST', '/auth/customer/verify', undefined, { phone: '9899999999', code: real === '000000' ? '111111' : '000000' }, 400); await call('POST', '/auth/customer/verify', undefined, { phone: '9899999999', code: real }, 400);
@@ -221,7 +229,7 @@ test('every read endpoint answers', async () => {
   const c = await signIn('customer', '9000000210'), spec = app.swagger() as J; let done = 0;
   const ids: Record<string, string> = { '/products/{id}': 'P201', '/products/{id}/reviews': 'P201', '/shops/{id}': 'V101', '/admin/customers/{id}': 'C301', '/admin/vendors/{id}': 'V108', '/admin/products/{id}': 'P225', '/admin/orders/{id}': 'SM2140', '/admin/suborders/{id}': 'SM2140-A', '/admin/payouts/{id}': 'B12', '/admin/tickets/{id}': 'T501', '/vendor/products/{id}': 'P201' };
   for (const [path, ops] of Object.entries<J>(spec.paths)) {
-    if (!ops.get) continue; const url = path.includes('{name}') ? path.replace('{name}', 'sales') : path.includes('{') ? (ids[path] ? path.replace('{id}', ids[path]) : null) : path; if (!url) continue;
+    if (!ops.get || path === '/jobs/run') continue; const url = path.includes('{name}') ? path.replace('{name}', 'sales') : path.includes('{') ? (ids[path] ? path.replace('{id}', ids[path]) : null) : path; if (!url) continue;
     await call('GET', url, path.startsWith('/admin') ? admin : path.startsWith('/vendor') ? vendor : c); done++;
   }
   for (const r of ['sales', 'payouts', 'refunds', 'try-on']) assert.match(await call('GET', `/admin/reports/${r}?format=csv`, admin), /^\ufeff"/);

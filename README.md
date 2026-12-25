@@ -34,8 +34,40 @@ Sample vendor: phone 9000000110. Staff: aditi@example.com (super admin), nitin@ 
 | `src/orders.ts` | Stock holds, pricing, checkout, order steps, refunds |
 | `src/rules.ts` | Money rules. A copy of the admin panel's file; a test fails if they differ |
 | `src/jobs.ts` | Every 15 seconds: expire checkouts and orders, release payouts, send refunds and messages, delete old photos |
-| `src/providers.ts` | Payment gateway, SMS and push, try-on, file storage |
+| `src/providers.ts` | Payment gateway, SMS and push, try-on, file storage (disk or database) |
 | `src/routes/` | Endpoints by user |
+
+## Deploy a test server on Vercel
+
+1. Create a PostgreSQL 16 database near your Vercel region (Neon or Supabase work) and copy its **pooled** address.
+2. In Vercel, open Settings, Environment Variables and add:
+
+| Name | Value |
+|---|---|
+| `DATABASE_URL` | The database address, with `?sslmode=require` at the end if it is not there |
+| `DATA_KEY` | Output of `openssl rand -base64 32`. Keep a copy; without it stored PANs and codes cannot be read |
+| `PAYMENT_WEBHOOK_SECRET` | Any long random text |
+| `CRON_SECRET` | Another long random text |
+| `CORS_ORIGINS` | The admin panel's address, such as `https://your-admin.vercel.app`, with no `/` at the end |
+| `ADMIN_URL` | The same address |
+| `SANDBOX` | `true` |
+| `SHOW_CODES` | `true`. Shows sign-in codes on screen, because no SMS service is connected |
+
+3. Deploy. The build creates the tables. Open `/health`; it should say `{"ok":true,"sandbox":true}`.
+4. To load the sample shops and staff, run once on your computer, with the same two values as in Vercel:
+
+       DATABASE_URL="..." DATA_KEY="..." npm run seed
+
+   It prints the staff password. It refuses to touch a database that already has shops.
+
+**With `SHOW_CODES=true` anyone who has the address can sign in as any customer or shop.** Use sample data only, and remove it before real people use the server.
+
+How Vercel differs from a normal server:
+
+- Timed work (order timers, refunds, messages) runs whenever someone uses an app, at most every 15 seconds, and once a day from `vercel.json`. If nobody has an app open, a late order waits until someone does. On the Pro plan change the schedule to `* * * * *` to run it every minute.
+- Uploads are kept in the database, up to 4 MB each. Move them to object storage before you have many photos.
+- Rate limits are counted per running copy.
+- Vercel picks its start file by name. Do not add `app.ts` or `index.ts` to this folder or to `src`.
 
 ## Rules the server enforces
 

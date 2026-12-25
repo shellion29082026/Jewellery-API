@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { config } from '../config.ts';
 import { db, setting } from '../db.ts';
 import { ApiError, bad, gone, pick, routes, T } from '../http.ts';
 import { storage } from '../providers.ts';
@@ -15,9 +16,9 @@ const early = ['Draft', 'Changes requested', 'Active', 'Pending review'];
 
 export default async function (app: FastifyInstance) {
   const r = routes(app, 'Files');
-  app.addContentTypeParser(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], { parseAs: 'buffer', bodyLimit: 8 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], { parseAs: 'buffer', bodyLimit: config.maxUploadMb * 1024 * 1024 }, (_req, body, done) => done(null, body));
 
-  r.post('/files', { as: ['customer', 'vendor', 'staff'], vendorStatus: early, summary: 'Upload a photo or PDF. Send the file itself as the request body, up to 8 MB.', limit: 40, query: T.Object({ purpose: pick('vendor_document', 'product_photo', 'shop_photo', 'try_on_photo', 'return_photo', 'expense') }) }, async ({ me, query, req }) => {
+  r.post('/files', { as: ['customer', 'vendor', 'staff'], vendorStatus: early, summary: 'Upload a photo or PDF. Send the file itself as the request body, up to 8 MB, or 4 MB on Vercel.', limit: 40, query: T.Object({ purpose: pick('vendor_document', 'product_photo', 'shop_photo', 'try_on_photo', 'return_photo', 'expense') }) }, async ({ me, query, req }) => {
     const data = req.body;
     if (!Buffer.isBuffer(data) || !data.length) throw bad('Send a JPEG, PNG, WebP or PDF file', 'file_type');
     if (!(allowed[me!.kind] as readonly string[]).includes(query.purpose)) throw new ApiError(403, 'not_allowed', 'This account cannot upload that');

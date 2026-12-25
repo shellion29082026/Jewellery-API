@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { config } from './config.ts';
+import { db } from './db.ts';
 
 export interface PaymentGateway {
   name: string;
@@ -30,10 +31,16 @@ export interface TryOnProvider { run(p: { photo: Buffer; productPhoto: Buffer | 
 /** Returns no picture, so the app keeps using its drawn portrait. */
 export const tryOn: TryOnProvider = { run: async () => ({ image: null, mime: 'image/jpeg', ref: `sandbox_${randomUUID()}` }) };
 
-/** Local disk. Use object storage when there is more than one server. */
+/** Local disk, or the database where the disk is not kept. Move to object storage as photos grow. */
 const path = (id: string) => join(config.filesDir, id.slice(0, 2), id);
-export const storage = {
+const disk = {
   save: async (id: string, data: Buffer) => { await mkdir(join(config.filesDir, id.slice(0, 2)), { recursive: true }); await writeFile(path(id), data); },
   read: (id: string) => readFile(path(id)),
   remove: (id: string) => rm(path(id), { force: true }),
 };
+const table: typeof disk = {
+  save: async (id, data) => { await db.q('INSERT INTO file_data (id, data) VALUES ($1, $2)', [id, data]); },
+  read: async (id) => { const f = await db.one<{ data: Buffer }>('SELECT data FROM file_data WHERE id = $1', [id]); if (!f) throw new Error(`File ${id} has no content`); return f.data as Buffer<ArrayBuffer>; },
+  remove: async (id) => { await db.q('DELETE FROM file_data WHERE id = $1', [id]); },
+};
+export const storage = config.filesInDatabase ? table : disk;

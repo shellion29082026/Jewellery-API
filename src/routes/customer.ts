@@ -1,3 +1,4 @@
+import { afterReply } from '../background.ts';
 import type { FastifyInstance } from 'fastify';
 import { db, setting, tx, type Row, type Timers } from '../db.ts';
 import { ApiError, bad, clash, found, like, Page, page, patchRow, pick, Reason, routes, T, Text, where, type Me } from '../http.ts';
@@ -172,7 +173,7 @@ export default async function (app: FastifyInstance) {
       if (n.used >= rules.daily || n.total >= rules.daily * (1 + rules.retries)) throw new ApiError(429, 'try_on_limit', `You have used all ${rules.daily} try-ons for today. They reset at midnight.`);
       return { ...(await c.one('INSERT INTO try_ons (customer_id, sku, photo_id, cost) VALUES ($1,$2,$3,$4) RETURNING id, status, sku', [me!.id, body.sku, body.photoId, rules.costPaise]))!, leftToday: rules.daily - n.used - 1 } as Row;
     });
-    void (async () => {
+    afterReply((async () => {
       const start = Date.now();
       try {
         const out = await tryOn.run({ photo: await storage.read(body.photoId), productPhoto: p.photos[0] ? await storage.read(p.photos[0]).catch(() => null) : null, category: p.category });
@@ -180,7 +181,7 @@ export default async function (app: FastifyInstance) {
         if (out.image) { result = (await db.one("INSERT INTO files (owner_kind, owner_id, purpose, mime, bytes, delete_after) VALUES ('customer',$1,'try_on_result',$2,$3, now() + make_interval(days => $4)) RETURNING id", [me!.id, out.mime, out.image.length, rules.keepDays]))!.id as string; await storage.save(result, out.image); }
         await db.q("UPDATE try_ons SET status = 'Ready', result_id = $2, provider_ref = $3, ms = $4 WHERE id = $1 AND status = 'Working'", [job.id, result, out.ref, Date.now() - start]);
       } catch (e) { console.error('Try-on failed:', (e as Error).message); await db.q("UPDATE try_ons SET status = 'Failed', error = 'The picture could not be made', ms = $2 WHERE id = $1", [job.id, Date.now() - start]).catch(() => {}); }
-    })();
+    })());
     return job;
   });
   const look = 'SELECT t.id, t.status, t.error, t.sku, t.result_id, t.saved, t.at, v.label, v.gem, p.id AS product_id, p.name, p.kind, p.metal FROM try_ons t JOIN variants v USING (sku) JOIN products p ON p.id = v.product_id';

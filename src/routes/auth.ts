@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { config, production } from '../config.ts';
+import { config } from '../config.ts';
 import { db, tx, type Db } from '../db.ts';
 import { ApiError, bad, pick, routes, T, Text, type Kind } from '../http.ts';
 import { messenger } from '../providers.ts';
@@ -29,7 +29,7 @@ export default async function (app: FastifyInstance) {
       const code = sixDigits();
       await db.q("INSERT INTO otp_codes (audience, contact, code_hash, expires_at) VALUES ($1,$2,$3, now() + interval '10 minutes')", [kind, to.value, codeHash(to.value, code)]);
       await messenger.code(to.value, code);
-      return { sent: true, ...(config.sandbox && !production ? { devCode: code } : {}) };
+      return { sent: true, ...(config.sandbox && config.showCodes ? { devCode: code } : {}) };
     });
 
     r.post(`/auth/${kind}/verify`, { summary: `Check the code and sign the ${kind} in`, body: T.Intersect([Contact, T.Object({ code: T.String({ pattern: '^[0-9]{6}$' }) })]), limit: 60 }, async ({ body, req }) => {

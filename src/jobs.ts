@@ -1,5 +1,6 @@
 /** Timed work. Safe to run on several servers: each round takes a database lock. */
 import { db, pool, setting, tx, type Row, type Timers } from './db.ts';
+import { afterReply } from './background.ts';
 import { closeCheckout, endOrder, lockSub, notify, readCode, rupees } from './orders.ts';
 import { messenger, payments, storage } from './providers.ts';
 
@@ -47,12 +48,24 @@ export async function tidy() {
 export async function runAll() {
   const c = await pool.connect();
   try {
-    if (!(await c.query('SELECT pg_try_advisory_lock(8842) AS ok')).rows[0].ok) return;
-    try { for (const job of [expireCheckouts, expireOrders, releasePayouts, sendRefunds, sendMessages, tidy]) await job(); } finally { await c.query('SELECT pg_advisory_unlock(8842)'); }
+    // Tied to a transaction, so shared connection poolers cannot leave the lock behind.
+    await c.query('BEGIN');
+    try {
+      if (!(await c.query('SELECT pg_try_advisory_xact_lock(8842) AS ok')).rows[0].ok) return;
+      for (const job of [expireCheckouts, expireOrders, releasePayouts, sendRefunds, sendMessages, tidy]) await job();
+    } finally { await c.query('COMMIT'); }
   } finally { c.release(); }
 }
 export function startJobs(everyMs = 15_000) {
   let busy = false;
   const t = setInterval(async () => { if (busy) return; busy = true; try { await runAll(); } catch (e) { console.error('Timed work failed:', (e as Error).message); } finally { busy = false; } }, everyMs);
   return () => clearInterval(t);
+}
+
+let last = 0;
+/** For hosts that sleep between requests: any request can start a round, at most one every 15 seconds. */
+export function runIfDue() {
+  if (Date.now() - last < 15_000) return;
+  last = Date.now();
+  afterReply(runAll().catch((e) => console.error('Timed work failed:', (e as Error).message)));
 }
