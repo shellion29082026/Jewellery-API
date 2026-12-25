@@ -6,7 +6,7 @@ pg.types.setTypeParser(1700, Number);  // numeric
 pg.types.setTypeParser(1082, (v) => v); // date, as YYYY-MM-DD
 pg.types.setTypeParser(1182 as 1082, (v) => v.slice(1, -1).split(',').filter(Boolean) as unknown as string); // date[], the same
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: serverless ? 5 : 15, idleTimeoutMillis: 10_000, ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: serverless ? 8 : 15, idleTimeoutMillis: 10_000, ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
   // Shared connection poolers, such as Neon's and Supabase's, refuse statement_timeout at sign-in.
   ...(serverless ? { query_timeout: 15_000 } : { statement_timeout: 15_000 }) });
 pool.on('error', (e) => console.error('Idle database connection failed:', e.message));

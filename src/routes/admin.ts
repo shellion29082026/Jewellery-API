@@ -23,12 +23,15 @@ async function finance(days: number) {
 
 export default async function (app: FastifyInstance) {
   const o = routes(app, 'Admin overview');
-  o.get('/admin/overview', { ...staff(), summary: 'Decisions waiting, money and daily orders' }, async ({ me }) => ({
-    queue: await db.one(`SELECT (SELECT count(*) FROM sub_orders WHERE status = 'awaiting') AS awaiting_vendor, (SELECT count(*) FROM refunds WHERE status IN ('Pending','Failed')) AS refunds, (SELECT count(*) FROM returns WHERE status IN ('Requested','Disputed')) AS returns, (SELECT count(*) FROM vendors WHERE status = 'Pending review') AS vendors, (SELECT count(*) FROM products WHERE status = 'Pending approval') AS products, (SELECT count(*) FROM tickets WHERE status IN ('Open','Escalated')) AS tickets, (SELECT count(*) FROM stock_moves WHERE review = 'Needs review') AS stock_changes`),
-    totals: await db.one("SELECT (SELECT count(*) FROM customers WHERE status <> 'Deleted') AS customers, (SELECT count(*) FROM vendors WHERE status = 'Active') AS active_vendors, (SELECT count(*) FROM vendors) AS vendors, (SELECT count(*) FROM products WHERE status = 'Active') AS live_products, (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM payments WHERE status = 'Failed') AS failed_payments"),
-    finance: me!.areas.includes('Finance') ? await finance(30) : null,
-    byDay: await db.q("SELECT to_char(d, 'YYYY-MM-DD') AS day, coalesce(sum(o.total), 0)::bigint AS value, count(o.id) AS orders FROM generate_series((now() AT TIME ZONE 'Asia/Kolkata')::date - 29, (now() AT TIME ZONE 'Asia/Kolkata')::date, '1 day') d LEFT JOIN orders o ON (o.placed_at AT TIME ZONE 'Asia/Kolkata')::date = d::date GROUP BY d ORDER BY d"),
-  }));
+  o.get('/admin/overview', { ...staff(), summary: 'Decisions waiting, money and daily orders' }, async ({ me }) => {
+    const [queue, totals, money, byDay] = await Promise.all([
+      db.one(`SELECT (SELECT count(*) FROM sub_orders WHERE status = 'awaiting') AS awaiting_vendor, (SELECT count(*) FROM refunds WHERE status IN ('Pending','Failed')) AS refunds, (SELECT count(*) FROM returns WHERE status IN ('Requested','Disputed')) AS returns, (SELECT count(*) FROM vendors WHERE status = 'Pending review') AS vendors, (SELECT count(*) FROM products WHERE status = 'Pending approval') AS products, (SELECT count(*) FROM tickets WHERE status IN ('Open','Escalated')) AS tickets, (SELECT count(*) FROM stock_moves WHERE review = 'Needs review') AS stock_changes`),
+      db.one("SELECT (SELECT count(*) FROM customers WHERE status <> 'Deleted') AS customers, (SELECT count(*) FROM vendors WHERE status = 'Active') AS active_vendors, (SELECT count(*) FROM vendors) AS vendors, (SELECT count(*) FROM products WHERE status = 'Active') AS live_products, (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM payments WHERE status = 'Failed') AS failed_payments"),
+      me!.areas.includes('Finance') ? finance(30) : null,
+      db.q("SELECT to_char(d, 'YYYY-MM-DD') AS day, coalesce(sum(o.total), 0)::bigint AS value, count(o.id) AS orders FROM generate_series((now() AT TIME ZONE 'Asia/Kolkata')::date - 29, (now() AT TIME ZONE 'Asia/Kolkata')::date, '1 day') d LEFT JOIN orders o ON (o.placed_at AT TIME ZONE 'Asia/Kolkata')::date = d::date GROUP BY d ORDER BY d"),
+    ]);
+    return { queue, totals, finance: money, byDay };
+  });
   o.get('/admin/analytics', { ...staff('Orders'), summary: 'Sales by vendor, category and type', query: Days }, async ({ query }) => {
     const a = [query.days ?? 30, query.vendorId ?? null], w = 's.placed_at > now() - make_interval(days => $1) AND ($2::text IS NULL OR s.vendor_id = $2)';
     const by = (col: string) => db.q(`SELECT ${col} AS label, sum(l.unit_total * l.qty)::bigint AS value FROM order_lines l JOIN sub_orders s ON s.id = l.sub_order_id JOIN products p ON p.id = l.product_id JOIN vendors v ON v.id = s.vendor_id WHERE ${w} GROUP BY 1 ORDER BY 2 DESC`, a);

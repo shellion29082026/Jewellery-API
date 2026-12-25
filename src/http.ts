@@ -20,12 +20,18 @@ export interface Me { kind: Kind; id: string; name: string; areas: string[]; sta
 export async function whoIs(req: FastifyRequest): Promise<Me | undefined> {
   const h = req.headers.authorization; if (!h?.startsWith('Bearer ')) return;
   const token = hash(h.slice(7));
-  const s = await db.one('SELECT kind, subject_id FROM sessions WHERE token_hash = $1 AND expires_at > now()', [token]); if (!s) return;
-  const id = s.subjectId as string;
-  if (s.kind === 'staff') { const u = await db.one('SELECT s.name, r.areas FROM staff s JOIN roles r ON r.name = s.role WHERE s.id = $1 AND s.active', [id]); return u && { kind: 'staff', id, name: u.name, areas: u.areas, status: 'Active', token }; }
-  if (s.kind === 'vendor') { const u = await db.one('SELECT owner, shop, status FROM vendors WHERE id = $1', [id]); return u && { kind: 'vendor', id, name: u.owner || u.shop || id, areas: [], status: u.status, token }; }
-  const u = await db.one("SELECT name, status FROM customers WHERE id = $1 AND status NOT IN ('Blocked','Deleted')", [id]);
-  return u && { kind: 'customer', id, name: u.name || 'Customer', areas: [], status: u.status, token };
+  // One trip to the database, whoever it is.
+  const s = await db.one(`SELECT s.kind, s.subject_id AS id, f.name, r.areas, v.owner, v.shop, v.status AS vendor_status, c.name AS customer, c.status AS customer_status
+    FROM sessions s
+    LEFT JOIN staff f ON s.kind = 'staff' AND f.id::text = s.subject_id AND f.active LEFT JOIN roles r ON r.name = f.role
+    LEFT JOIN vendors v ON s.kind = 'vendor' AND v.id = s.subject_id
+    LEFT JOIN customers c ON s.kind = 'customer' AND c.id = s.subject_id AND c.status NOT IN ('Blocked','Deleted')
+    WHERE s.token_hash = $1 AND s.expires_at > now()`, [token]);
+  if (!s) return;
+  const id = s.id as string;
+  if (s.kind === 'staff') return s.name === null ? undefined : { kind: 'staff', id, name: s.name, areas: s.areas, status: 'Active', token };
+  if (s.kind === 'vendor') return s.vendorStatus === null ? undefined : { kind: 'vendor', id, name: s.owner || s.shop || id, areas: [], status: s.vendorStatus, token };
+  return s.customerStatus === null ? undefined : { kind: 'customer', id, name: s.customer || 'Customer', areas: [], status: s.customerStatus, token };
 }
 
 interface Opts<B extends TSchema, Q extends TSchema> { as?: Kind | Kind[]; area?: Area | Area[]; vendorStatus?: string[]; summary: string; body?: B; query?: Q; limit?: number; raw?: boolean }
@@ -72,9 +78,11 @@ export function where() {
   };
 }
 export async function page(select: string, from: string, w: ReturnType<typeof where>, order: string, q: { limit?: number; offset?: number }, c: Db = db) {
-  const total = (await c.one<{ n: number }>(`SELECT count(*) AS n FROM ${from} ${w.sql}`, w.args))!.n;
-  const items = await c.q(`SELECT ${select} FROM ${from} ${w.sql} ORDER BY ${order} LIMIT ${Number(q.limit ?? 25)} OFFSET ${Number(q.offset ?? 0)}`, w.args);
-  return { total, items };
+  const [n, items] = await Promise.all([
+    c.one<{ n: number }>(`SELECT count(*) AS n FROM ${from} ${w.sql}`, w.args),
+    c.q(`SELECT ${select} FROM ${from} ${w.sql} ORDER BY ${order} LIMIT ${Number(q.limit ?? 25)} OFFSET ${Number(q.offset ?? 0)}`, w.args),
+  ]);
+  return { total: n!.n, items };
 }
 export const like = (s?: string) => s && `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 

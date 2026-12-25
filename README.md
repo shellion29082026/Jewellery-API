@@ -53,7 +53,7 @@ Sample vendor: phone 9000000110. Staff: aditi@example.com (super admin), nitin@ 
 | `SANDBOX` | `true` |
 | `SHOW_CODES` | `true`. Shows sign-in codes on screen, because no SMS service is connected |
 
-3. Deploy. The build creates the tables. Open `/health`; it should say `{"ok":true,"sandbox":true}`.
+3. Deploy. The build creates the tables. Open `/health`; it should start with `{"ok":true,"sandbox":true` . `databaseMs` is the time to reach the database; over about 10 means the API and database are in different regions.
 4. To load the sample shops and staff, run once on your computer, with the same two values as in Vercel:
 
        DATABASE_URL="..." DATA_KEY="..." npm run seed

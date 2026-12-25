@@ -19,7 +19,14 @@ export default async function (app: FastifyInstance) {
   const shop = routes(app, 'Shop');
   shop.get('/home', { summary: 'Everything the home screen needs' }, async () => {
     const { rates, setAt } = await currentRates(db);
-    return { rates: { ...rates, setAt }, banners: await db.q('SELECT id, title, place FROM banners WHERE active ORDER BY id'), categories: await db.q('SELECT name, photo_tip, try_on FROM categories WHERE active ORDER BY name'), featured: await db.q(`SELECT ${cards} FROM ${from} WHERE ${forSale} AND p.featured ORDER BY p.id LIMIT 12`), tryOn: (await setting('tryOn')).on, platform: await setting('platform') };
+    const [banners, categories, featured, tryOn, platform] = await Promise.all([
+      db.q('SELECT id, title, place FROM banners WHERE active ORDER BY id'),
+      db.q('SELECT name, photo_tip, try_on FROM categories WHERE active ORDER BY name'),
+      db.q(`SELECT ${cards} FROM ${from} WHERE ${forSale} AND p.featured ORDER BY p.id LIMIT 12`),
+      setting('tryOn'),
+      setting('platform'),
+    ]);
+    return { rates: { ...rates, setAt }, banners, categories, featured, tryOn: tryOn.on, platform };
   });
   shop.get('/categories', { summary: 'Categories and styles' }, () => db.q(`SELECT c.name, c.photo_tip, c.try_on, coalesce(array_agg(s.name ORDER BY s.name) FILTER (WHERE s.active), '{}') AS styles FROM categories c LEFT JOIN subcategories s ON s.category = c.name WHERE c.active GROUP BY c.name ORDER BY c.name`));
   shop.get('/products', { summary: 'Search, filter and sort pieces', query: T.Object({ q: T.Optional(T.String({ maxLength: 80 })), category: T.Optional(T.String()), style: T.Optional(T.String()), type: T.Optional(pick('Gold and silver', 'Certified diamond', 'Imitation')), metal: T.Optional(T.String()), vendorId: T.Optional(T.String()), maxPrice: T.Optional(T.Integer()), minPrice: T.Optional(T.Integer()), inStock: T.Optional(T.Boolean()), tryOn: T.Optional(T.Boolean()), sort: T.Optional(pick('best', 'price', '-price', 'weight', 'new')), ...Page }) }, ({ query: q }) => {

@@ -19,7 +19,7 @@ import vendor from './routes/vendor.ts';
 export async function buildApp(opts: { log?: boolean; limits?: boolean } = {}) {
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 256 * 1024, logger: opts.log ? { redact: ['req.headers.authorization', 'req.headers["x-signature"]'] } : false });
   await app.register(helmet, { contentSecurityPolicy: false });
-  await app.register(cors, { origin: config.corsOrigins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] });
+  await app.register(cors, { origin: config.corsOrigins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], maxAge: 7200 }); // Browsers ask permission once per address, not every time
   // Many phones share one address on Indian mobile networks, so signed-in people are counted by token.
   if (opts.limits !== false) await app.register(rateLimit, { max: config.requestsPerMinute, timeWindow: '1 minute', keyGenerator: (q) => q.headers.authorization ? hash(q.headers.authorization) : q.ip });
   if (!production) {
@@ -36,7 +36,12 @@ export async function buildApp(opts: { log?: boolean; limits?: boolean } = {}) {
     return reply.status(500).send({ error: { code: 'server_error', message: 'Something went wrong on our side. Try again.' } });
   });
   app.setNotFoundHandler((_q, reply) => reply.status(404).send({ error: { code: 'not_found', message: 'No such address' } }));
-  app.get('/health', { schema: { tags: ['System'], summary: 'Is the API and its database up?' } }, async () => { await db.one('SELECT 1 AS ok'); return { ok: true, sandbox: config.sandbox }; });
+  app.get('/health', { schema: { tags: ['System'], summary: 'Is the API and its database up?' } }, async () => {
+    await db.one('SELECT 1 AS ok');
+    // One trip to an open connection. Over about 10 ms means the API and database are in different regions.
+    const t = performance.now(); await db.one('SELECT 1 AS ok');
+    return { ok: true, sandbox: config.sandbox, databaseMs: Math.round(performance.now() - t), region: process.env.VERCEL_REGION };
+  });
   // Vercel calls this on the schedule in vercel.json.
   app.get('/jobs/run', { schema: { tags: ['System'], summary: 'Run timed work now. Needs CRON_SECRET.' } }, async (req, reply) => {
     if (!config.cronSecret || !same(req.headers.authorization ?? '', `Bearer ${config.cronSecret}`)) return reply.status(401).send({ error: { code: 'signed_out', message: 'Not allowed' } });
