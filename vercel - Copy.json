@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastify",
+  "buildCommand": "npm run migrate",
+  "crons": [{ "path": "/jobs/run", "schedule": "0 20 * * *" }]
+}
